@@ -5,6 +5,7 @@ import kelawallaImg from "./assets/kelawalla.jpg";
 import thalapathImg from "./assets/thalapath.jpg";
 import salayaImg from "./assets/salaya.png";
 import sawaraImg from "./assets/sawara.jpg";
+import prawnsImg from "./assets/prawns.png";
 
 const KEY = "fishPricesV1";
 const DEFAULT_IMGS = {
@@ -13,6 +14,7 @@ const DEFAULT_IMGS = {
   thalapath: thalapathImg,
   salaya: salayaImg,
   sawara: sawaraImg,
+  prawns: prawnsImg,
 };
 const defaultImgFor = (name) =>
   DEFAULT_IMGS[(name || "").trim().toLowerCase()] || null;
@@ -71,6 +73,27 @@ const fmtFull = (k) => {
     month: "short",
     year: "numeric",
   });
+};
+
+const weekdayShort = (k) => {
+  const [y, m, d] = k.split("-");
+  return new Date(y, m - 1, d).toLocaleDateString("en-GB", {
+    weekday: "short",
+  });
+};
+
+const CENTER_COLORS = [
+  "#10b981",
+  "#3b82f6",
+  "#8b5cf6",
+  "#f59e0b",
+  "#ec4899",
+  "#06b6d4",
+];
+
+const centerColor = (name, centers) => {
+  const idx = centers.indexOf(name);
+  return CENTER_COLORS[(idx >= 0 ? idx : 0) % CENTER_COLORS.length];
 };
 
 const FISH = [
@@ -291,77 +314,66 @@ function App() {
     return v === undefined ? null : v;
   };
 
-  const allRows = useMemo(() => {
+  const allMatrix = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const dates = daysBetween(allFrom, allTo);
-    const fishList = selectedFish;
-    const centerList = fCenter === "all" ? s.centers : s.centers.filter((c) => c === fCenter);
+    let dates = daysBetween(allFrom, allTo);
+    if (sortBy.key === "date" && sortBy.dir === "asc") {
+      dates = dates.slice().reverse();
+    }
 
-    const rows = [];
-    for (const d of dates) {
-      for (const f of fishList) {
-        for (const c of centerList) {
-          if (
-            q &&
-            !f.name.toLowerCase().includes(q) &&
-            !c.toLowerCase().includes(q) &&
-            !fmtWithYear(d).toLowerCase().includes(q)
-          ) {
-            continue;
-          }
+    let centers =
+      fCenter === "all" ? s.centers : s.centers.filter((c) => c === fCenter);
+    let fish = [...selectedFish];
+
+    if (q) {
+      const fishMatches = fish.filter((f) => f.name.toLowerCase().includes(q));
+      const centerMatches = centers.filter((c) => c.toLowerCase().includes(q));
+      const dateMatches = dates.filter(
+        (d) =>
+          d.toLowerCase().includes(q) || fmtWithYear(d).toLowerCase().includes(q)
+      );
+
+      if (fishMatches.length) fish = fishMatches;
+      else if (centerMatches.length) centers = centerMatches;
+      else if (dateMatches.length) dates = dateMatches;
+      else fish = [];
+    }
+
+    if (sortBy.key === "fish") {
+      const dir = sortBy.dir === "asc" ? 1 : -1;
+      fish.sort((a, b) => a.name.localeCompare(b.name) * dir);
+    }
+
+    return { dates, fish, centers };
+  }, [selectedFish, s.centers, allFrom, allTo, fCenter, query, sortBy]);
+
+  const summary = useMemo(() => {
+    let low = null;
+    let high = null;
+    let sum = 0;
+    let count = 0;
+    for (const d of allMatrix.dates) {
+      for (const f of allMatrix.fish) {
+        for (const c of allMatrix.centers) {
           const v = g(d, f.id, c);
-          rows.push({
-            key: `${d}-${f.id}-${c}`,
-            date: d,
-            fish: f,
-            center: c,
-            price: v,
-          });
+          if (typeof v === "number" && v > 0) {
+            const rec = { date: d, fish: f, center: c, price: v };
+            if (!low || v < low.price) low = rec;
+            if (!high || v > high.price) high = rec;
+            sum += v;
+            count += 1;
+          }
         }
       }
     }
-
-    const dir = sortBy.dir === "asc" ? 1 : -1;
-    rows.sort((a, b) => {
-      if (sortBy.key === "date") {
-        if (a.date !== b.date) return a.date > b.date ? dir : -dir;
-        return a.fish.name.localeCompare(b.fish.name);
-      }
-      if (sortBy.key === "fish") return a.fish.name.localeCompare(b.fish.name) * dir;
-      if (sortBy.key === "center") return a.center.localeCompare(b.center) * dir;
-      if (sortBy.key === "price") {
-        const av = a.price === "" || a.price == null ? -1 : a.price;
-        const bv = b.price === "" || b.price == null ? -1 : b.price;
-        return (av - bv) * dir;
-      }
-      return 0;
-    });
-
-    return rows;
-  }, [
-    selectedFish,
-    s.centers,
-    s.prices,
-    allFrom,
-    allTo,
-    fCenter,
-    query,
-    sortBy,
-  ]);
-
-  const summary = useMemo(() => {
-    const priced = allRows.filter((r) => typeof r.price === "number" && r.price > 0);
-    if (!priced.length) return { low: null, high: null, avg: null };
-    let low = priced[0];
-    let high = priced[0];
-    let sum = 0;
-    for (const r of priced) {
-      if (r.price < low.price) low = r;
-      if (r.price > high.price) high = r;
-      sum += r.price;
-    }
-    return { low, high, avg: Math.round(sum / priced.length) };
-  }, [allRows]);
+    return {
+      low,
+      high,
+      avg: count ? Math.round(sum / count) : null,
+      totalCells:
+        allMatrix.dates.length * allMatrix.fish.length * allMatrix.centers.length,
+    };
+  }, [allMatrix, s.prices]);
 
   const toggleSort = (key) => {
     setSortBy((prevSort) =>
@@ -465,7 +477,7 @@ function App() {
           <strong className="stat-v">
             {summary.avg ? `Rs. ${summary.avg.toLocaleString()}` : "–"}
           </strong>
-          <span className="stat-sub">Across {allRows.length} displayed records</span>
+          <span className="stat-sub">Across {summary.totalCells} displayed prices</span>
         </div>
         <div className="stat-card">
           <span className="stat-k">Lowest Shown</span>
@@ -619,7 +631,9 @@ function App() {
               </button>
             )}
             <span className="count-badge">
-              {allRows.length} {allRows.length === 1 ? "record" : "records"}
+              {allMatrix.dates.length}{" "}
+              {allMatrix.dates.length === 1 ? "day" : "days"} ·{" "}
+              {allMatrix.fish.length} fish
             </span>
           </div>
         )}
@@ -676,30 +690,27 @@ function App() {
                 <tr>
                   <th>
                     <button className="sort-btn" onClick={() => toggleSort("date")}>
-                      Date{sortArrow("date")}
+                      Days{sortArrow("date")}
                     </button>
                   </th>
                   <th>
                     <button className="sort-btn" onClick={() => toggleSort("fish")}>
-                      Fish Type{sortArrow("fish")}
+                      Category{sortArrow("fish")}
                     </button>
                   </th>
-                  <th>
-                    <button className="sort-btn" onClick={() => toggleSort("center")}>
-                      Center{sortArrow("center")}
-                    </button>
-                  </th>
-                  <th className="num">
-                    <button className="sort-btn" onClick={() => toggleSort("price")}>
-                      Full Price (Rs. / kg){sortArrow("price")}
-                    </button>
-                  </th>
+                  {allMatrix.centers.map((c) => (
+                    <th key={c} className="num">
+                      {c}
+                    </th>
+                  ))}
                 </tr>
               </thead>
               <tbody>
-                {allRows.length === 0 ? (
+                {allMatrix.dates.length === 0 ||
+                allMatrix.fish.length === 0 ||
+                allMatrix.centers.length === 0 ? (
                   <tr>
-                    <td colSpan={4} className="empty">
+                    <td colSpan={allMatrix.centers.length + 2} className="empty">
                       <div>No matching prices found.</div>
                       <button className="ghost-btn" onClick={resetFilters}>
                         Show today’s prices
@@ -707,47 +718,68 @@ function App() {
                     </td>
                   </tr>
                 ) : (
-                  allRows.map((r) => (
-                    <tr key={r.key}>
-                      <td className="date-cell">
-                        <span>{fmtWithYear(r.date)}</span>
-                        {r.date === today && <span className="today-pill">Today</span>}
-                      </td>
-                      <td>
-                        <div className="fish">
-                          <Img f={r.fish} />
-                          <span>{r.fish.name}</span>
-                        </div>
-                      </td>
-                      <td>
-                        <span className="center-pill">{r.center}</span>
-                      </td>
-                      <td className="num">
-                        {edit ? (
-                          <input
-                            type="number"
-                            inputMode="numeric"
-                            aria-label={`${r.fish.name} price at ${r.center} on ${r.date}`}
-                            value={r.price == null ? "" : r.price}
-                            onChange={(e) =>
-                              setPrice(r.date, r.fish.id, r.center, e.target.value)
-                            }
-                          />
-                        ) : (
-                          <span className="price-hero">
-                            {r.price == null || r.price === "" ? (
-                              "–"
-                            ) : (
-                              <>
-                                Rs. {r.price.toLocaleString()}
-                                <span className="price-unit"> / kg</span>
-                              </>
-                            )}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  allMatrix.dates.flatMap((d, di) => {
+                    const isLastDate = di === allMatrix.dates.length - 1;
+                    return allMatrix.fish.map((f, fi) => {
+                      const isFirstFish = fi === 0;
+                      const isLastFish = fi === allMatrix.fish.length - 1;
+                      return (
+                        <tr
+                          key={`${d}-${f.id}`}
+                          className={isLastFish ? "group-end" : ""}
+                        >
+                          {isFirstFish && (
+                            <td
+                              className={
+                                isLastDate
+                                  ? "date-group-cell last-group"
+                                  : "date-group-cell"
+                              }
+                              rowSpan={allMatrix.fish.length}
+                            >
+                              <div className="dg-date">
+                                <span>{fmtWithYear(d)}</span>
+                                {d === today && <span className="today-pill">Today</span>}
+                              </div>
+                              <div className="dg-meta">
+                                {weekdayShort(d)} · {allMatrix.fish.length} fish
+                              </div>
+                            </td>
+                          )}
+                          <td>
+                            <div className="fish">
+                              <Img f={f} />
+                              <span>{f.name}</span>
+                            </div>
+                          </td>
+                          {allMatrix.centers.map((c) => {
+                            const v = g(d, f.id, c);
+                            return (
+                              <td key={c} className="num">
+                                {edit ? (
+                                  <input
+                                    type="number"
+                                    inputMode="numeric"
+                                    aria-label={`${f.name} price at ${c} on ${d}`}
+                                    value={v == null ? "" : v}
+                                    onChange={(e) =>
+                                      setPrice(d, f.id, c, e.target.value)
+                                    }
+                                  />
+                                ) : (
+                                  <span className="price-val">
+                                    {v == null || v === ""
+                                      ? "–"
+                                      : `Rs. ${v.toLocaleString()}`}
+                                  </span>
+                                )}
+                              </td>
+                            );
+                          })}
+                        </tr>
+                      );
+                    });
+                  })
                 )}
               </tbody>
             </>
@@ -851,9 +883,18 @@ function App() {
                       const v = g(d, f.id, center);
                       return (
                         <td key={d}>
-                          <span className="price-val">
-                            {v == null || v === "" ? "–" : `Rs. ${v.toLocaleString()}`}
-                          </span>
+                          {edit ? (
+                            <input
+                              type="number"
+                              inputMode="numeric"
+                              value={v == null ? "" : v}
+                              onChange={(e) => setPrice(d, f.id, center, e.target.value)}
+                            />
+                          ) : (
+                            <span className="price-val">
+                              {v == null || v === "" ? "–" : `Rs. ${v.toLocaleString()}`}
+                            </span>
+                          )}
                         </td>
                       );
                     })}
